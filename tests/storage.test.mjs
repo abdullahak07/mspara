@@ -137,3 +137,29 @@ test('saves still use version checks and require a valid acknowledgement', async
   result = 1;
   assert.deepEqual(await (await put()).json(), { version: 8 });
 });
+const replacement = { NEW_KV_REST_API_URL: 'https://replacement.invalid', NEW_KV_REST_API_TOKEN: 'replacement-token' };
+
+test('the named connection takes precedence for reads and writes', async t => {
+  const { get, put, fetch } = setup(t, (_, options) =>
+    JSON.parse(options.body)[0] === 'GET' ? success() : Response.json({result:1}), replacement);
+  assert.deepEqual(await (await get()).json(), saved);
+  assert.equal((await put()).status, 200);
+  for (const call of fetch.mock.calls) {
+    assert.equal(call.arguments[0], replacement.NEW_KV_REST_API_URL);
+    assert.equal(call.arguments[1].headers.Authorization, 'Bearer replacement-token');
+  }
+});
+
+test('an empty recovery database cannot initialize a book', async t => {
+  const { get, put, fetch } = setup(t, (_, options) =>
+    Response.json({result:JSON.parse(options.body)[0] === 'GET' ? null : -1}), replacement);
+  assert.match((await (await get()).json()).error, /Restore/);
+  assert.equal((await put()).status, 503);
+  assert.equal(JSON.parse(fetch.mock.calls[1].arguments[1].body).at(-1), 'require-existing');
+});
+
+test('an incomplete replacement cannot fall back to an old database', async t => {
+  const { get, fetch } = setup(t, success, {NEW_KV_REST_API_URL:replacement.NEW_KV_REST_API_URL});
+  assert.equal((await get()).status, 503);
+  assert.equal(fetch.mock.callCount(), 0);
+});
